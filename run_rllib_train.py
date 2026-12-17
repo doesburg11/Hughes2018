@@ -113,7 +113,7 @@ def resolve_checkpoint_dir(checkpoint_dir: str | None) -> str | None:
     an explicit URI scheme -- a relative path fails with `ArrowInvalid: URI
     has empty scheme` only at save time, i.e. only after a full training
     run has already completed. Caught in review after this silently lost
-    two full paper-scale training runs' checkpoints (the training itself
+    two long training runs' checkpoints (the training itself
     succeeded both times; only the final save() call failed)."""
     if checkpoint_dir is None:
         return None

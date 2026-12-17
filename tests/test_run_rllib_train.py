@@ -94,7 +94,7 @@ def test_resolve_checkpoint_dir_makes_a_relative_path_absolute(tmp_path, monkeyp
     # checkpoint_dir via pyarrow.fs.FileSystem.from_uri(), which rejects a
     # relative path with "ArrowInvalid: URI has empty scheme" -- but only
     # at save time, after training has already finished. This silently
-    # lost two full paper-scale training runs' checkpoints before being
+    # lost two long training runs' checkpoints before being
     # caught. cwd is set to a known tmp_path so the expected absolute
     # path is exact, not just "looks absolute".
     monkeypatch.chdir(tmp_path)
