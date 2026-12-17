@@ -2,6 +2,8 @@
 
 Written 2026-12-17, before any run below was started. Approved by the user the same day.
 
+**Status (added 2026-12-17, after the start):** stopped early by the user at about 19 of 170 million steps, before the halfway check; no test was carried out. See [RESULTS.md](RESULTS.md). The text below is unchanged.
+
 ## Question
 
 Does guilt (advantageous inequity aversion) make a group of learning agents cooperate in Cleanup, as Hughes et al. (2018) report in Fig. 3A-B? Earlier runs here could not answer this: they had about 4.3 million steps where the paper has about 170 million.
