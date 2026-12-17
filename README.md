@@ -7,7 +7,7 @@
 > - **Cleanup:** guilt (`advantageous_only`) and `baseline` earned about the same, each ahead in 3 of 6 seed comparisons. But these runs had about 4.3 million steps. The paper trained for about 170 million, and most of guilt's lead appears after about 80 million (Fig. 3A). Its main claim has not been tested at its own scale.
 > - **Harvest:** guilt made no difference (847.3 against 848.1 for `baseline`). Envy (`disadvantageous_only`) earned about 3% more on average (874.6), and more in each of the 3 seeds. But these runs used episodes of 200 steps instead of the paper's 1,000. In so short an episode `baseline` already gets 85% of the most the game allows, so this is not a fair test either.
 >
-> All these runs also used settings that differ from the paper's: above all, guilt about 5 times and envy about 30 times too weak. The settings the paper states were corrected on 2026-12-17, and a pre-registered Cleanup run at the paper's training length is the next test: see [PREREG_CLEANUP.md](PREREG_CLEANUP.md).
+> All these runs also used settings that differ from the paper's: above all, guilt about 5 times and envy about 30 times too weak. The settings the paper states were corrected on 2026-12-17, and a pre-registered Cleanup run at the paper's training length is under way: see [PREREG_CLEANUP.md](PREREG_CLEANUP.md) (started 2026-12-17 15:16 from commit `42fa5ca`, output in `output/cleanup_paper_length/`, expected to take about 40 hours).
 >
 > Earlier versions said that neither claim replicates. That was wrong, for two reasons: returns were compared *after* the envy or guilt penalty had been subtracted, and the length of the paper's Cleanup training was misread by a factor of 100. See ["Known gaps from the paper"](#known-gaps-from-the-paper) below.
 
