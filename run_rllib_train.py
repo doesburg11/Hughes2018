@@ -13,10 +13,16 @@ hitting a real bug on the first test) would otherwise be reinventing.
     # asynchronous actor-critic with staleness correction -- V-trace),
     # 8 parallel env-runners, advantageous-only inequity aversion:
     python run_rllib_train.py --env cleanup --algorithm IMPALA \
-        --num-env-runners 8 --condition advantageous_only --iterations 200
+        --num-env-runners 8 --condition advantageous_only --iterations 200 \
+        --episode-length 1000
 
     # Baseline, no inequity term:
-    python run_rllib_train.py --env cleanup --condition baseline --iterations 200
+    python run_rllib_train.py --env cleanup --condition baseline --iterations 200 \
+        --episode-length 1000
+
+Each iteration prints two returns. Compare conditions on `plain_return_mean`,
+the collective return before the envy/guilt penalty, as in the paper.
+`episode_return_mean` is RLlib's own number, after the penalty.
 """
 import argparse
 import sys
@@ -33,7 +39,12 @@ REPO_ROOT = Path(__file__).resolve().parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from hughes2018.envs.rllib_wrappers import make_cleanup_rllib_env, make_harvest_rllib_env
+from hughes2018.envs.rllib_wrappers import (
+    PLAIN_RETURN_MEAN,
+    log_plain_return,
+    make_cleanup_rllib_env,
+    make_harvest_rllib_env,
+)
 from hughes2018.reward.inequity_aversion import scaled_alpha_beta_range
 
 ENV_FACTORIES = {"cleanup": make_cleanup_rllib_env, "harvest": make_harvest_rllib_env}
@@ -130,7 +141,9 @@ def main():
         choices=["baseline", "advantageous_only", "disadvantageous_only", "both"],
         default="baseline",
     )
-    parser.add_argument("--episode-length", type=int, default=200)
+    # Required, without a default: an earlier default of 200 went unnoticed
+    # in the long Harvest runs of 2026-09, where the paper uses 1,000.
+    parser.add_argument("--episode-length", type=int, required=True, help="Steps per episode; the paper uses 1000.")
     parser.add_argument("--inequity-trace-lambda", type=float, default=0.95)
     parser.add_argument("--num-env-runners", type=int, default=8, help="Parallel workers -- tune to your CPU count.")
     parser.add_argument("--num-envs-per-env-runner", type=int, default=1)
@@ -201,6 +214,7 @@ def main():
         .env_runners(num_env_runners=args.num_env_runners, num_envs_per_env_runner=args.num_envs_per_env_runner)
         .resources(num_gpus=1 if args.gpu else 0)
         .multi_agent(policies=policy_specs, policy_mapping_fn=policy_mapping_fn)
+        .callbacks(on_episode_end=log_plain_return)
         .rl_module(
             model_config={
                 "use_lstm": True,
@@ -220,15 +234,23 @@ def main():
         trace_label = "trace-observing" if args.observe_trace else "trace-blind"
         print(
             f"=== Training {args.env} / {args.condition} / {args.algorithm} / "
-            f"{args.num_env_runners} env-runners / {trace_label} ==="
+            f"{args.num_env_runners} env-runners / {trace_label} / {args.episode_length}-step episodes ==="
+        )
+        print(
+            "plain_return_mean = collective return before the envy/guilt penalty (compare conditions on this); "
+            "episode_return_mean and per_agent = after the penalty"
         )
         for i in range(args.iterations):
             result = algo.train()
             env_runner_stats = result.get("env_runners", {})
+            plain_return_mean = env_runner_stats.get(PLAIN_RETURN_MEAN)
             return_mean = env_runner_stats.get("episode_return_mean")
             agent_returns = env_runner_stats.get("agent_episode_returns_mean", {})
             steps = result.get("num_env_steps_sampled_lifetime")
-            print(f"iter {i:4d}  steps={steps:>8}  episode_return_mean={return_mean}  per_agent={agent_returns}")
+            print(
+                f"iter {i:4d}  steps={steps:>8}  plain_return_mean={plain_return_mean}  "
+                f"episode_return_mean={return_mean}  per_agent={agent_returns}"
+            )
 
         if args.checkpoint_dir:
             path = algo.save(checkpoint_dir=args.checkpoint_dir)

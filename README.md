@@ -91,29 +91,33 @@ Writes to `output/render_rollout/<env>_<random|trained>.gif` by default (overrid
 Everything above trains with `hughes2018/agents/actor_critic.py` and `hughes2018/training/loop.py` — a single-process, synchronous n-step actor-critic loop, and the only thing every `run_experiment*.py` script and the README's fidelity claims are about. `run_rllib_train.py` is a separate, purely additive way to train the *exact same* `CleanupEnv`/`HarvestEnv` with Ray RLlib's PPO or IMPALA instead, using RLlib's own env-runner pool for real parallel rollout collection across multiple CPU cores — the paper's own setup uses 24 asynchronous copies per agent, which this repo's hand-rolled training loop doesn't attempt, and which a from-scratch multiprocessing implementation would mostly be re-solving problems RLlib already solves (see `hughes2018/envs/rllib_wrappers.py`'s module docstring). It does not touch `hughes2018/agents/actor_critic.py` or any existing script, and isn't required for anything else in this repo — the base `pip install -r requirements.txt` has no Ray/RLlib dependency at all.
 
 ```bash
-pip install -r requirements-rllib.txt   # ray[rllib]; tested against ray==2.58.0
+pip install -r requirements-rllib.txt   # ray[rllib]; tested against ray==2.58.0; plain_return_mean with 2.60.0
 
 # Cleanup, IMPALA (closest RLlib algorithm to the paper's own asynchronous
 # actor-critic with staleness correction -- V-trace), 8 parallel env-runners,
 # advantageous-only inequity aversion (the paper's own tested Cleanup condition):
 python run_rllib_train.py --env cleanup --algorithm IMPALA \
-    --num-env-runners 8 --condition advantageous_only --iterations 200
+    --num-env-runners 8 --condition advantageous_only --iterations 200 \
+    --episode-length 1000
 
 # Baseline, no inequity term, saving a checkpoint:
 python run_rllib_train.py --env cleanup --condition baseline --iterations 200 \
+    --episode-length 1000 \
     --checkpoint-dir output/rllib_checkpoints/cleanup_baseline
 ```
 
 `--condition` supports the same `baseline` / `advantageous_only` / `disadvantageous_only` / `both` split as `run_experiment1_cleanup.py` (see "What's matched vs. simplified" above), sampling `alpha`/`beta` via the same `scaled_alpha_beta_range()` helper. `--num-env-runners` controls parallelism (tune to available CPU cores); `--rollout-length` sets the LSTM's truncated-BPTT window (RLlib's `max_seq_len` — required once `use_lstm=True`, since RLlib has no default for a stateful `RLModule`); `--gpu` puts the (tiny) network's training on GPU.
 
-**The return it prints is not the collective return the paper compares.** `episode_return_mean` is what RLlib receives, and the env wrapper applies the envy/guilt penalty first. Only for `baseline` are the two the same. To compare conditions, replay the saved policies with `evaluate_plain_return.py`, which reports the return before and after the penalty:
+**It prints two returns; compare conditions on `plain_return_mean`.** That is the collective return before the envy/guilt penalty, which is what the paper compares. `episode_return_mean` is RLlib's own number, after the penalty. Only for `baseline` are the two the same.
+
+Logs from before 2026-12-17 have only `episode_return_mean`. For those runs, replay the saved policies with `evaluate_plain_return.py`, which reports both returns:
 
 ```bash
 python evaluate_plain_return.py --env harvest --episode-length 200 \
     --name 'harvest_fullscale_{condition}_seed{seed}'
 ```
 
-Also set `--episode-length 1000` when training: the default here is 200, while the environment's own default is 1,000.
+`--episode-length` must be given (the paper uses 1,000). It used to default to 200, which went unnoticed in the long Harvest runs described below.
 
 **Documented simplifications specific to this backend** (on top of the ones already listed above for the default path — see `hughes2018/envs/rllib_wrappers.py`'s module docstring for the full reasoning):
 - Observations are flattened to a 1D vector rather than kept as a `(C, H, W)` image, and the model config relies on `fcnet_hiddens` + `use_lstm` only, no explicit conv layer — RLlib's `Catalog` auto-detects 3D `Box` observations as images but has no preset for this environment's non-standard channel-first shape (the same issue the sibling SequentialSocialDilemmas repo's own RLlib adapter documents and sidesteps the same way). The default path's network *does* include the paper-matching 3x3/32-channel conv layer; this is a further, RLlib-specific simplification on top of that.

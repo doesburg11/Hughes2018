@@ -38,15 +38,27 @@ on each timestep") to that same flat vector -- trivial here precisely
 *because* the observation is already flattened: no second input branch is
 needed the way `ActorCriticNetwork` needs one for its (C, H, W) input (see
 that module for the causality rule this depends on getting right).
+
+**Two returns.** RLlib's own `episode_return_mean` is computed from the
+rewards `step()` returns, so it is the return *after* the envy/guilt penalty.
+The paper compares the collective return *before* it. The env therefore also
+adds up the raw rewards and puts each agent's total in its info dict on the
+last step of an episode; `log_plain_return()` logs their sum as
+`plain_return_mean`. Conditions must be compared on that number.
 """
 
 from __future__ import annotations
+
+import math
 
 import numpy as np
 from gymnasium.spaces import Box, Discrete
 from ray.rllib.env.multi_agent_env import MultiAgentEnv
 
 from hughes2018.reward.inequity_aversion import InequityAversionReward
+
+PLAIN_RETURN = "plain_return"  # info key: one agent's return before the penalty, on the last step only
+PLAIN_RETURN_MEAN = "plain_return_mean"  # metric: collective return before the penalty
 
 
 class GridWorldRLlibEnv(MultiAgentEnv):
@@ -71,6 +83,7 @@ class GridWorldRLlibEnv(MultiAgentEnv):
         self.possible_agents = list(self._env.agents.keys())
         self.agents = list(self.possible_agents)
         self._observe_trace = observe_trace
+        self._plain_return = {aid: 0.0 for aid in self.possible_agents}
 
         self._inequity_reward: InequityAversionReward | None = None
         if inequity_kwargs is not None:
@@ -142,6 +155,7 @@ class GridWorldRLlibEnv(MultiAgentEnv):
             self._env.rng = np.random.default_rng(seed)
         if self._inequity_reward is not None:
             self._inequity_reward.reset()
+        self._plain_return = {aid: 0.0 for aid in self.possible_agents}
         obs = self._env.reset()
         # Trace is freshly zeroed by reset() above -- matches
         # training/loop.py's t=0 (no history yet) case.
@@ -150,6 +164,8 @@ class GridWorldRLlibEnv(MultiAgentEnv):
 
     def step(self, action_dict: dict[str, int]):
         obs, raw_rewards, dones, infos = self._env.step(action_dict)
+        for aid, r in raw_rewards.items():
+            self._plain_return[aid] += r
         rewards = self._inequity_reward.apply(raw_rewards) if self._inequity_reward is not None else raw_rewards
         # apply() just updated the trace using *this* step's reward -- read
         # it now, so the *returned* (next) observation carries this step's
@@ -162,11 +178,27 @@ class GridWorldRLlibEnv(MultiAgentEnv):
         truncations = {aid: all_done for aid in obs}
         terminations["__all__"] = False
         truncations["__all__"] = all_done
+        if all_done:
+            infos = {aid: {**infos.get(aid, {}), PLAIN_RETURN: self._plain_return[aid]} for aid in obs}
 
         return self._convert_obs(obs, trace_vector), rewards, terminations, truncations, infos
 
     def render(self) -> np.ndarray:
         return self._env.render()
+
+
+def log_plain_return(*, episode, env_runner, metrics_logger, **_kwargs) -> None:
+    """RLlib `on_episode_end` callback: log the collective return before the penalty.
+
+    Reads the episode's last infos, not the env, which may already be reset.
+    Uses the same window as RLlib's own `episode_return_mean`
+    (MultiAgentEnvRunner._log_episode_metrics), so both numbers average over
+    the same episodes and are equal when there is no penalty.
+    """
+    config = env_runner.config
+    window = max(1, math.ceil(config.metrics_num_episodes_for_smoothing / (config.num_env_runners or 1)))
+    plain_return = sum(info[PLAIN_RETURN] for info in episode.get_infos(-1).values())
+    metrics_logger.log_value(PLAIN_RETURN_MEAN, plain_return, reduce="mean", window=window)
 
 
 def make_cleanup_rllib_env(config: dict | None = None) -> GridWorldRLlibEnv:

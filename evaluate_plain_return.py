@@ -1,11 +1,12 @@
 """Replay saved run_rllib_train.py policies and measure the plain collective return.
 
-`run_rllib_train.py` logs RLlib's `episode_return_mean`. GridWorldRLlibEnv
-hands RLlib the reward *after* the inequity penalty, so for every condition
-except `baseline` that number is the collective return minus the envy/guilt
-penalties. The paper, and this repo's own hughes2018/training/loop.py, compare
-the plain (extrinsic) collective return. This script reports both, so the
-penalised figure can be checked against the training log.
+RLlib's `episode_return_mean` is computed from the reward *after* the inequity
+penalty, so for every condition except `baseline` it is the collective return
+minus the envy/guilt penalties. The paper, and this repo's own
+hughes2018/training/loop.py, compare the plain (extrinsic) collective return.
+This script reports both, so the penalised figure can be checked against the
+training log. It is needed for runs from before 2026-12-17; since then
+`run_rllib_train.py` also logs the plain return itself (`plain_return_mean`).
 
     python evaluate_plain_return.py --env harvest --episode-length 200 \\
         --name 'harvest_fullscale_{condition}_seed{seed}'

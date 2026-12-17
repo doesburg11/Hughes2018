@@ -21,7 +21,10 @@ pytest.importorskip("ray.rllib")
 
 from hughes2018.envs.grid_engine import GridWorldConfig  # noqa: E402
 from hughes2018.envs.rllib_wrappers import (  # noqa: E402
+    PLAIN_RETURN,
+    PLAIN_RETURN_MEAN,
     GridWorldRLlibEnv,
+    log_plain_return,
     make_cleanup_rllib_env,
     make_harvest_rllib_env,
 )
@@ -278,6 +281,74 @@ def test_no_env_config_uses_each_envs_own_default_map_size_not_a_generic_one():
         HarvestEnv(num_agents=2).cfg.height,
         HarvestEnv(num_agents=2).cfg.width,
     )
+
+
+
+class UnequalInnerEnv(FakeInnerEnv):
+    """Per step, agent-0 earns 3 and agent-1 earns 1, times the episode's number."""
+
+    episode = 0
+
+    def reset(self):
+        self.episode += 1
+        return super().reset()
+
+    def step(self, action_dict):
+        obs, _rewards, dones, infos = super().step(action_dict)
+        return obs, {"agent-0": 3.0 * self.episode, "agent-1": 1.0 * self.episode}, dones, infos
+
+
+ENVY_AND_GUILT = {"alpha": {"agent-0": 0.0, "agent-1": 2.0}, "beta": {"agent-0": 0.5, "agent-1": 0.0}}
+
+
+def test_plain_return_is_reported_before_the_penalty_on_the_last_step_only():
+    env = GridWorldRLlibEnv(lambda: UnequalInnerEnv(episode_length=3), inequity_kwargs=ENVY_AND_GUILT)
+    actions = {aid: 0 for aid in env.possible_agents}
+    for episode in (1, 2):  # the second episode must not carry over the first one's return
+        env.reset()
+        penalised = 0.0
+        for t in range(3):
+            _obs, rewards, _term, _trunc, infos = env.step(actions)
+            penalised += sum(rewards.values())
+            assert all((PLAIN_RETURN in infos[aid]) == (t == 2) for aid in env.possible_agents)
+        assert {aid: infos[aid][PLAIN_RETURN] for aid in infos} == {"agent-0": 9.0 * episode, "agent-1": 3.0 * episode}
+        assert penalised < 12.0 * episode
+
+
+@pytest.mark.parametrize("inequity_kwargs", [None, ENVY_AND_GUILT])
+def test_rllib_logs_the_plain_return_next_to_its_own(inequity_kwargs):
+    # Through RLlib's real MultiAgentEnvRunner (in this process, no Ray
+    # cluster), two envs at once, with samples that cut episodes into pieces:
+    # 4-step samples of 3-step episodes.
+    from ray.rllib.algorithms.ppo import PPOConfig
+    from ray.rllib.env.multi_agent_env_runner import MultiAgentEnvRunner
+    from ray.tune.registry import register_env
+
+    name = f"unequal_{inequity_kwargs is None}"
+    register_env(
+        name, lambda _ctx: GridWorldRLlibEnv(lambda: UnequalInnerEnv(episode_length=3), inequity_kwargs=inequity_kwargs)
+    )
+    config = (
+        PPOConfig()
+        .environment(env=name)
+        .env_runners(num_env_runners=0, num_envs_per_env_runner=2)
+        .multi_agent(policies={"agent-0", "agent-1"}, policy_mapping_fn=lambda aid, *_a, **_k: aid)
+        .reporting(metrics_num_episodes_for_smoothing=3)  # small enough to fill up here
+        .callbacks(on_episode_end=log_plain_return)
+    )
+    runner = MultiAgentEnvRunner(config=config)
+    logged = []
+    for _ in range(4):
+        runner.sample(num_timesteps=8, random_actions=True)
+        metrics = runner.get_metrics()
+        plain, own = (metrics[key].peek() for key in (PLAIN_RETURN_MEAN, "episode_return_mean"))
+        if inequity_kwargs is None:
+            assert plain == pytest.approx(own)  # same episodes, no penalty
+        else:
+            assert plain > own
+        logged.append(plain)
+    assert logged[0] < logged[-1]  # returns differ between episodes, so equality above means something
+    runner.stop()
 
 
 if __name__ == "__main__":

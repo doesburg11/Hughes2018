@@ -28,6 +28,7 @@ from run_rllib_train import (  # noqa: E402
     build_env_config,
     build_inequity_kwargs,
     env_seed_for_worker,
+    main,
     resolve_checkpoint_dir,
 )
 
@@ -129,6 +130,17 @@ def test_build_env_config_uses_each_envs_own_default_map_size():
         HarvestEnv(num_agents=2).cfg.width,
     )
     assert harvest_cfg.episode_length == 456
+
+
+
+def test_episode_length_must_be_given(monkeypatch, capsys):
+    # An unnoticed default of 200 made the long Harvest runs of 2026-09 use
+    # episodes five times shorter than the paper's. Exits before Ray starts.
+    monkeypatch.setattr(sys, "argv", ["run_rllib_train.py", "--env", "harvest"])
+    with pytest.raises(SystemExit) as error:
+        main()
+    assert error.value.code == 2  # argparse's usage error
+    assert "--episode-length" in capsys.readouterr().err
 
 
 if __name__ == "__main__":
