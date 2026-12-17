@@ -29,13 +29,13 @@ from hughes2018.envs.harvest import HarvestEnv
 MOVES = (STEP_FORWARD, STEP_BACKWARD, STEP_LEFT, STEP_RIGHT)
 
 
-def greedy_action(env: HarvestEnv, agent, rng: np.random.Generator) -> int:
+def greedy_action(env, agent, rng: np.random.Generator, target_type: int = APPLE) -> int:
     """One step towards a nearest apple (whole map visible, ties broken at random)."""
-    apples = np.argwhere(env.grid == APPLE)
-    if len(apples) == 0:
+    targets = np.argwhere(env.grid == target_type)
+    if len(targets) == 0:
         return STAY
-    distance = np.abs(apples - [agent.row, agent.col]).sum(axis=1)
-    target = apples[rng.choice(np.flatnonzero(distance == distance.min()))]
+    distance = np.abs(targets - [agent.row, agent.col]).sum(axis=1)
+    target = targets[rng.choice(np.flatnonzero(distance == distance.min()))]
     others = {(a.row, a.col) for a in env.agents.values() if a is not agent}
     best, best_distance = [STAY], np.inf
     for move in MOVES:

@@ -53,6 +53,7 @@ NUM_ACTIONS_CLEANUP = 9  # Harvest's actions + CLEAN
 
 # Cell types.
 EMPTY, WALL, APPLE, WASTE, RIVER, SPAWN = 0, 1, 2, 3, 4, 5
+STREAM = 6  # Cleanup: looks like river, but never holds waste
 
 # Fire/clean beam: 3 cells wide (center + one cell either side of the firing
 # line), 5 cells long, matching CleanupEnv/HarvestEnv's own FIRE length and
@@ -80,6 +81,7 @@ _CELL_COLOR = {
     WASTE: COLOR_WASTE,
     RIVER: COLOR_RIVER,
     SPAWN: COLOR_EMPTY,
+    STREAM: COLOR_RIVER,
 }
 
 
@@ -225,6 +227,7 @@ class GridWorldEnv:
     # -- generic engine ---------------------------------------------------
     def reset(self) -> dict[str, np.ndarray]:
         self._t = 0
+        self.apples_eaten = self.fines = 0  # this episode, all agents together
         self.grid = self._static_grid_arr.copy()
         self._reset_cells(self.grid)
         spawn_points = list(self._spawn_points())
@@ -277,6 +280,7 @@ class GridWorldEnv:
         for agent in self.agents.values():
             if self.grid[agent.row, agent.col] == APPLE:
                 agent.reward_this_step += 1.0
+                self.apples_eaten += 1
                 self.grid[agent.row, agent.col] = EMPTY
 
         # Beams (FIRE, and CLEAN for Cleanup), random order for the same
@@ -316,9 +320,12 @@ class GridWorldEnv:
         al. 2018 explicitly contrasts this with the earlier SSD literature's
         timeout-based punishment beam -- caught in review against the
         primary text; an earlier version of this method incorrectly
-        implemented timeout-based removal instead)."""
+        implemented timeout-based removal instead).
+
+        The shooter pays 1 per agent hit and nothing for a miss: "There is
+        no penalty to the user for unsuccessful fining" (Sec. A.3; same in
+        DeepMind's dmlab2d code). Until 2026-12-17 every shot cost 1."""
         lines = beam_lines(agent.row, agent.col, agent.orientation, self.grid.shape)
-        agent.reward_this_step -= 1.0  # cost of firing (paper: -1 for the shooter)
         hit_cells = []
         pos_to_agent = {(a.row, a.col): a for a in self.agents.values() if a is not agent}
         for line in lines:
@@ -329,6 +336,8 @@ class GridWorldEnv:
                 hit_agent = pos_to_agent.get((r, c))
                 if hit_agent is not None:
                     hit_agent.reward_this_step -= 50.0  # the fine
+                    agent.reward_this_step -= 1.0  # the shooter's cost
+                    self.fines += 1
                     break  # this line stops at the agent it hits
         self._last_beam_cells += [(r, c, 0) for (r, c) in hit_cells]
 

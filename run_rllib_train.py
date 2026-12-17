@@ -20,15 +20,22 @@ hitting a real bug on the first test) would otherwise be reinventing.
     python run_rllib_train.py --env cleanup --condition baseline --iterations 200 \
         --episode-length 1000
 
+    # A long run: stop after a number of env steps that the learner has trained
+    # on (it skips some samples when it cannot keep up), with checkpoints on
+    # the way. The same command continues from the newest one after a crash:
+    python run_rllib_train.py --env cleanup --condition baseline --episode-length 1000 \
+        --total-steps 170_000_000 --checkpoint-every 17_000_000 --checkpoint-dir output/my_run
+
 Each iteration prints two returns. Compare conditions on `plain_return_mean`,
 the collective return before the envy/guilt penalty, as in the paper.
 `episode_return_mean` is RLlib's own number, after the penalty.
 """
 import argparse
+import itertools
+import re
 import sys
 from pathlib import Path
 
-import numpy as np
 import ray
 from ray.rllib.algorithms.impala import IMPALA, IMPALAConfig
 from ray.rllib.algorithms.ppo import PPO, PPOConfig
@@ -45,33 +52,27 @@ from hughes2018.envs.rllib_wrappers import (
     make_cleanup_rllib_env,
     make_harvest_rllib_env,
 )
-from hughes2018.reward.inequity_aversion import scaled_alpha_beta_range
+from hughes2018.reward.inequity_aversion import PAPER_ALPHA, PAPER_BETA
 
 ENV_FACTORIES = {"cleanup": make_cleanup_rllib_env, "harvest": make_harvest_rllib_env}
 
 
-def build_inequity_kwargs(condition: str, agent_ids: list[str], trace_lambda: float, seed: int) -> dict | None:
-    """condition: "baseline" | "advantageous_only" | "both" -- see
-    run_experiment1_cleanup.py's module docstring for why these three
-    (matching the paper's Fig. 3, which tests advantageous-only and
-    disadvantageous-only separately, never combined -- "both" is this
-    repo's own broader condition, kept for reference)."""
+def build_inequity_kwargs(condition: str, agent_ids: list[str], trace_lambda: float) -> dict | None:
+    """The paper's weights (Sec. 3.1), the same for every agent: alpha = 5 for
+    envy ("disadvantageous_only"), beta = 0.05 for guilt ("advantageous_only").
+    "both" is this repo's own extra condition; the paper's Fig. 3 tests the
+    two separately."""
+    if condition not in ("baseline", "advantageous_only", "disadvantageous_only", "both"):
+        raise ValueError(f"Unknown condition: {condition!r}")
     if condition == "baseline":
         return None
-    rng = np.random.default_rng(seed + 1000)
-    alpha_range, beta_range = scaled_alpha_beta_range(gamma=0.99, trace_lambda=trace_lambda)
-    if condition == "advantageous_only":
-        alpha = {aid: 0.0 for aid in agent_ids}
-    elif condition == "both":
-        alpha = {aid: float(rng.uniform(*alpha_range)) for aid in agent_ids}
-    elif condition == "disadvantageous_only":
-        alpha = {aid: float(rng.uniform(*alpha_range)) for aid in agent_ids}
-        beta = {aid: 0.0 for aid in agent_ids}
-        return {"alpha": alpha, "beta": beta, "trace_lambda": trace_lambda}
-    else:
-        raise ValueError(f"Unknown condition: {condition!r}")
-    beta = {aid: float(rng.uniform(*beta_range)) for aid in agent_ids}
-    return {"alpha": alpha, "beta": beta, "trace_lambda": trace_lambda}
+    alpha = 0.0 if condition == "advantageous_only" else PAPER_ALPHA
+    beta = 0.0 if condition == "disadvantageous_only" else PAPER_BETA
+    return {
+        "alpha": dict.fromkeys(agent_ids, alpha),
+        "beta": dict.fromkeys(agent_ids, beta),
+        "trace_lambda": trace_lambda,
+    }
 
 
 def get_algorithm(name: str):
@@ -84,13 +85,13 @@ def get_algorithm(name: str):
 
 
 def build_env_config(env_name: str, num_agents: int, episode_length: int):
-    """`env_name`'s own default map size (CleanupEnv=18x26, HarvestEnv=16x22),
+    """`env_name`'s own default map size (CleanupEnv=18x25, HarvestEnv=16x22),
     discovered from the env class itself via a throwaway probe instance
     rather than duplicated here as magic numbers, with only
     `episode_length` overridden. (Caught in review: an earlier version of
     this script always built a bare `GridWorldConfig(episode_length=...)`,
     which silently trained on the *generic* 18x25 default instead of
-    either env's real default map.)"""
+    either env's own default at the time.)"""
     from hughes2018.envs.grid_engine import GridWorldConfig
 
     if env_name == "cleanup":
@@ -131,6 +132,23 @@ def resolve_checkpoint_dir(checkpoint_dir: str | None) -> str | None:
     return str(Path(checkpoint_dir).resolve())
 
 
+def newest_checkpoint(checkpoint_dir: str | None) -> Path | None:
+    """The `steps_<n>` folder with the most steps that was written completely."""
+    if checkpoint_dir is None:
+        return None
+    found = [(int(m[1]), p) for p in Path(checkpoint_dir).glob("steps_*") if (m := re.fullmatch(r"steps_(\d+)", p.name))]
+    return max(found)[1] if found else None
+
+
+def save_checkpoint(algo, checkpoint_dir: str, steps: int) -> Path:
+    """Save to `steps_<n>`, under another name until it is complete."""
+    target = Path(checkpoint_dir) / f"steps_{steps:09d}"
+    partial = target.with_name("partial_" + target.name)
+    algo.save(checkpoint_dir=str(partial))
+    partial.rename(target)
+    return target
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--env", choices=list(ENV_FACTORIES), default="cleanup")
@@ -150,7 +168,15 @@ def main():
     parser.add_argument(
         "--rollout-length", type=int, default=20, help="LSTM truncated-BPTT window (RLlib's max_seq_len)."
     )
-    parser.add_argument("--iterations", type=int, default=10)
+    parser.add_argument("--iterations", type=int, default=10, help="Ignored with --total-steps.")
+    parser.add_argument("--total-steps", type=int, default=None, help="Stop after training on this many env steps.")
+    parser.add_argument(
+        "--checkpoint-every",
+        type=int,
+        default=None,
+        help="With --total-steps: also save every this many trained env steps, in <checkpoint-dir>/steps_<n>, "
+        "and start from the newest of these if there is one.",
+    )
     parser.add_argument("--lr", type=float, default=1e-4)
     parser.add_argument("--entropy-coeff", type=float, default=0.01)
     parser.add_argument("--gpu", action="store_true", help="Train the (tiny) network on GPU.")
@@ -171,12 +197,15 @@ def main():
     )
     args = parser.parse_args()
     args.checkpoint_dir = resolve_checkpoint_dir(args.checkpoint_dir)
+    if args.checkpoint_every and not (args.total_steps and args.checkpoint_dir):
+        parser.error("--checkpoint-every needs --total-steps and --checkpoint-dir")
 
-    ray.init(include_dashboard=False)
+    # A cluster of its own, with a small object store, so that several runs fit side by side.
+    ray.init(address="local", include_dashboard=False, object_store_memory=2 * 10**9)
 
     env_config = build_env_config(args.env, args.num_agents, args.episode_length)
     agent_ids = [f"agent-{i}" for i in range(args.num_agents)]
-    inequity_kwargs = build_inequity_kwargs(args.condition, agent_ids, args.inequity_trace_lambda, args.seed)
+    inequity_kwargs = build_inequity_kwargs(args.condition, agent_ids, args.inequity_trace_lambda)
 
     env_name = f"{args.env}_rllib_env"
 
@@ -240,19 +269,34 @@ def main():
             "plain_return_mean = collective return before the envy/guilt penalty (compare conditions on this); "
             "episode_return_mean and per_agent = after the penalty"
         )
-        for i in range(args.iterations):
+        trained, next_save = 0, args.checkpoint_every
+        resume_from = newest_checkpoint(args.checkpoint_dir) if args.checkpoint_every else None
+        if resume_from is not None:
+            algo.restore_from_path(str(resume_from))
+            trained = int(resume_from.name.removeprefix("steps_"))
+            next_save = (trained // args.checkpoint_every + 1) * args.checkpoint_every
+            print(f"Resumed from {resume_from}")
+        for i in itertools.count():
+            if (trained >= args.total_steps) if args.total_steps else (i >= args.iterations):
+                break
             result = algo.train()
             env_runner_stats = result.get("env_runners", {})
             plain_return_mean = env_runner_stats.get(PLAIN_RETURN_MEAN)
             return_mean = env_runner_stats.get("episode_return_mean")
             agent_returns = env_runner_stats.get("agent_episode_returns_mean", {})
             steps = result.get("num_env_steps_sampled_lifetime")
+            learner_stats = result.get("learners", {}).get("__all_modules__", {})
+            trained = int(learner_stats.get("num_env_steps_trained_lifetime", trained))
             print(
-                f"iter {i:4d}  steps={steps:>8}  plain_return_mean={plain_return_mean}  "
-                f"episode_return_mean={return_mean}  per_agent={agent_returns}"
+                f"iter {i:4d}  steps={steps:>8}  trained={trained}  plain_return_mean={plain_return_mean}  "
+                f"episode_return_mean={return_mean}  per_agent={agent_returns}",
+                flush=True,
             )
+            if args.checkpoint_every and (trained >= next_save or trained >= args.total_steps):
+                print(f"Saved checkpoint to {save_checkpoint(algo, args.checkpoint_dir, trained)}", flush=True)
+                next_save = (trained // args.checkpoint_every + 1) * args.checkpoint_every
 
-        if args.checkpoint_dir:
+        if args.checkpoint_dir and not args.checkpoint_every:
             path = algo.save(checkpoint_dir=args.checkpoint_dir)
             print(f"Saved checkpoint to {path}")
     finally:

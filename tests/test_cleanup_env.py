@@ -3,12 +3,14 @@
 import numpy as np
 import pytest
 
-from hughes2018.envs.cleanup import APPLE_RESPAWN_PROBABILITY, CleanupEnv
+from hughes2018.envs.cleanup import APPLE_RESPAWN_PROBABILITY, PAPER_MAP, CleanupEnv
 from hughes2018.envs.grid_engine import (
     APPLE,
     CLEAN,
     NORTH,
     RIVER,
+    STAY,
+    STREAM,
     WASTE,
     GridWorldConfig,
 )
@@ -94,6 +96,58 @@ def test_cleaning_reduces_waste_density_over_many_steps():
             agents[i].row, agents[i].col = r + 1, c
     final_waste = int(np.count_nonzero(env.grid == WASTE))
     assert final_waste < initial_waste
+
+
+def test_default_map_is_the_papers():
+    env = CleanupEnv(rng=np.random.default_rng(0))
+    assert env.grid.shape == (18, 25)  # Fig. 1A
+    assert (len(env.river_cells), len(env.apple_cells), len(env.spawn_cells)) == (119, 103, 10)
+    assert np.count_nonzero(env.grid == STREAM) == "".join(PAPER_MAP).count("S") == 12
+    # Every river cell shows as river or waste from the first step on.
+    assert all(env.grid[r, c] in (RIVER, WASTE) for (r, c) in env.river_cells)
+
+
+def test_another_size_gives_the_generated_map():
+    env = CleanupEnv(config=GridWorldConfig(height=18, width=26), rng=np.random.default_rng(0))
+    assert (len(env.river_cells), len(env.apple_cells)) == (84, 84)
+
+
+def test_waste_appears_on_about_half_of_the_steps():
+    # "waste is produced uniformly in the river with probability 0.5 on each
+    # timestep" (Sec. A.3). An earlier version added one on almost every step.
+    env = _make_env(num_agents=1)
+    for (r, c) in env.river_cells:
+        env.grid[r, c] = RIVER
+    added = 0
+    for _ in range(2000):
+        env._spawn_waste(env.grid)
+        waste = np.argwhere(env.grid == WASTE)
+        added += len(waste)
+        for (r, c) in waste:
+            env.grid[r, c] = RIVER
+    assert 0.45 < added / 2000 < 0.55
+
+
+def test_waste_stops_growing_at_the_threshold():
+    env = _make_env(num_agents=1)
+    for (r, c) in env.river_cells:
+        env.grid[r, c] = RIVER
+    for _ in range(400):
+        env.step({"agent-0": STAY})
+    density = np.count_nonzero(env.grid == WASTE) / len(env.river_cells)
+    assert 0.40 <= density < 0.42
+
+
+def test_waste_cleared_counts_cleaned_cells_and_resets():
+    env = _make_env(num_agents=1)
+    before = np.count_nonzero(env.grid == WASTE)
+    agent = env.agents["agent-0"]
+    agent.row, agent.col, agent.orientation = 6, 12, NORTH
+    env.current_waste_spawn_prob = 0.0
+    env._custom_action(agent, CLEAN)
+    assert env.waste_cleared == before - np.count_nonzero(env.grid == WASTE) > 0
+    env.reset()
+    assert env.waste_cleared == 0
 
 
 if __name__ == "__main__":

@@ -55,8 +55,7 @@ def evaluate(job: dict) -> dict:
     ids = [f"agent-{i}" for i in range(job["num_agents"])]
     modules_dir = Path(job["checkpoint"]) / "learner_group" / "learner" / "rl_module"
     modules = {a: RLModule.from_checkpoint(modules_dir / a) for a in ids}
-    # Same call as in training, so alpha/beta are the ones the policies were trained with.
-    inequity = build_inequity_kwargs(job["condition"], ids, job["trace_lambda"], seed)
+    inequity = build_inequity_kwargs(job["condition"], ids, job["trace_lambda"])
     envs = [
         ENV_FACTORIES[job["env"]](
             {
@@ -98,6 +97,11 @@ def evaluate(job: dict) -> dict:
         "plain_return": float(totals.mean()),
         "plain_return_standard_error": float(totals.std(ddof=1) / np.sqrt(n)),
         "penalised_return": float(penalised.sum(axis=1).mean()),
+        # Cleanup only: the paper's contribution to the public good (Sec. A.4).
+        "waste_cleared": float(np.mean([getattr(e._env, "waste_cleared", np.nan) for e in envs])),
+        # Per episode, all agents together: plain return = apples_eaten - 51 * fines.
+        "apples_eaten": float(np.mean([e._env.apples_eaten for e in envs])),
+        "fines": float(np.mean([e._env.fines for e in envs])),
         "plain_return_by_fifth": [float(x) for x in plain.reshape(n, 5, -1).sum(axis=2).mean(axis=0)],
     }
 
@@ -143,7 +147,8 @@ def main() -> None:
         for r in rows:
             print(
                 f"{c:21s} seed {r['seed']}  plain {r['plain_return']:8.1f} (s.e. {r['plain_return_standard_error']:.1f})"
-                f"  penalised {r['penalised_return']:8.1f}"
+                f"  penalised {r['penalised_return']:8.1f}  apples {r['apples_eaten']:7.1f}"
+                f"  fines {r['fines']:6.2f}  waste cleared {r['waste_cleared']:6.1f}"
             )
         print(
             f"{c:21s} mean    plain {np.mean([r['plain_return'] for r in rows]):8.1f}"

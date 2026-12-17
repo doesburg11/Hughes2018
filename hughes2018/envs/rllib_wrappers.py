@@ -210,7 +210,7 @@ def make_cleanup_rllib_env(config: dict | None = None) -> GridWorldRLlibEnv:
     observe_trace = config.pop("observe_trace", False)
     num_agents = config.pop("num_agents", 5)
     # `env_config=None` here (the default) is intentional: CleanupEnv's own
-    # __init__ then applies *its* correct default map size (18x26), not a
+    # __init__ then applies *its* correct default map size, not a
     # generic GridWorldConfig()'s (18x25) -- passing a bare GridWorldConfig()
     # from this wrapper silently trained a different map. See
     # run_rllib_train.py's `build_env_config()` for how a caller overrides

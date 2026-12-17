@@ -30,9 +30,12 @@ agent (population heterogeneity), matching the same per-agent-parameter
 design used for the reward term in the sibling SequentialSocialDilemmas
 repo's `cleanup_reputation` experiment.
 
-**Documented gap**: `alpha`/`beta`'s numeric ranges, and `lambda`'s exact
-value, aren't reproduced here from this paper's primary text (see the
-top-level README); `gamma` should match whatever discount factor the actor-
+**Weights.** The paper found its strongest results for alpha = 5 (envy) and
+beta = 0.05 (guilt) (Sec. 3.1): PAPER_ALPHA and PAPER_BETA below. An earlier
+version of this file said that the paper gives no values, and used much
+weaker ones (`scaled_alpha_beta_range`). The paper does not give `lambda`;
+it matters, because one apple eaten alone costs an agent about
+beta / (1 - gamma*lambda) in guilt: 0.84 at lambda = 0.95. `gamma` should match whatever discount factor the actor-
 critic agent trains with, since the paper's trace reuses the RL discount.
 
 **Known, deliberate simplification** (also documented in the README): the
@@ -46,6 +49,9 @@ signal, but isn't observable to the policy itself.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+
+PAPER_ALPHA = 5.0
+PAPER_BETA = 0.05
 
 
 def scaled_alpha_beta_range(
@@ -71,9 +77,9 @@ def scaled_alpha_beta_range(
     *effective* penalty on roughly the scale the base ranges were tuned for,
     regardless of which `gamma`/`trace_lambda` end up in use.
 
-    This is a documented calibration choice, not a citation-backed number
-    from Hughes et al. (2018)'s own primary text either way -- see the
-    top-level README.
+    This is a calibration choice, not the paper's: the result is about 30
+    times (alpha) and 5 times (beta) weaker than PAPER_ALPHA and PAPER_BETA.
+    run_rllib_train.py used it until 2026-12-17; run_experiment*.py still do.
     """
     amplification = 1.0 / (1.0 - gamma * trace_lambda)
     alpha_lo, alpha_hi = base_alpha_range

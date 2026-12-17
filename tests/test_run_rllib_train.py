@@ -38,25 +38,25 @@ def _agent_ids():
 
 
 def test_baseline_returns_none():
-    assert build_inequity_kwargs("baseline", _agent_ids(), trace_lambda=0.95, seed=0) is None
+    assert build_inequity_kwargs("baseline", _agent_ids(), trace_lambda=0.95) is None
 
 
 def test_advantageous_only_zeroes_alpha_but_keeps_beta_positive():
-    kwargs = build_inequity_kwargs("advantageous_only", _agent_ids(), trace_lambda=0.95, seed=0)
+    kwargs = build_inequity_kwargs("advantageous_only", _agent_ids(), trace_lambda=0.95)
     assert kwargs is not None
     assert all(v == 0.0 for v in kwargs["alpha"].values())
     assert all(v > 0.0 for v in kwargs["beta"].values())
 
 
 def test_disadvantageous_only_zeroes_beta_but_keeps_alpha_positive():
-    kwargs = build_inequity_kwargs("disadvantageous_only", _agent_ids(), trace_lambda=0.95, seed=0)
+    kwargs = build_inequity_kwargs("disadvantageous_only", _agent_ids(), trace_lambda=0.95)
     assert kwargs is not None
     assert all(v > 0.0 for v in kwargs["alpha"].values())
     assert all(v == 0.0 for v in kwargs["beta"].values())
 
 
 def test_both_samples_positive_alpha_and_beta():
-    kwargs = build_inequity_kwargs("both", _agent_ids(), trace_lambda=0.95, seed=0)
+    kwargs = build_inequity_kwargs("both", _agent_ids(), trace_lambda=0.95)
     assert kwargs is not None
     assert all(v > 0.0 for v in kwargs["alpha"].values())
     assert all(v > 0.0 for v in kwargs["beta"].values())
@@ -64,12 +64,12 @@ def test_both_samples_positive_alpha_and_beta():
 
 def test_unknown_condition_raises():
     with pytest.raises(ValueError):
-        build_inequity_kwargs("bogus", _agent_ids(), trace_lambda=0.95, seed=0)
+        build_inequity_kwargs("bogus", _agent_ids(), trace_lambda=0.95)
 
 
 def test_all_conditions_carry_agent_ids_for_every_agent():
     for condition in ("advantageous_only", "disadvantageous_only", "both"):
-        kwargs = build_inequity_kwargs(condition, _agent_ids(), trace_lambda=0.95, seed=0)
+        kwargs = build_inequity_kwargs(condition, _agent_ids(), trace_lambda=0.95)
         assert set(kwargs["alpha"]) == set(_agent_ids())
         assert set(kwargs["beta"]) == set(_agent_ids())
 

@@ -12,13 +12,9 @@ apples stop regrowing entirely once waste covers >= `THRESHOLD_DEPLETION` of
 the river's potential waste area, and regrow at the maximum rate once waste
 coverage is at `THRESHOLD_RESTORATION` (0), linearly interpolated between.
 
-Map layout (own design, not a copy of any existing implementation's ASCII
-map -- see the top-level README's "What's simplified vs. the paper" section):
-a river region on the left, an orchard on the right, connected by an open
-floor strip where agents spawn. The paper doesn't publish its exact map
-layout either (same "blind spot" the sibling Leibo2017 repo documents for
-Gathering's map), so any reasonable map with a spatially separate river and
-orchard is a faithful reading.
+Map: by default the paper's own (Fig. 1A), see `PAPER_MAP`. Any other size
+gets a simple generated map: a river region on the left, an orchard on the
+right, and an open floor strip between them where agents spawn.
 """
 
 from __future__ import annotations
@@ -31,6 +27,7 @@ from hughes2018.envs.grid_engine import (
     EMPTY,
     NUM_ACTIONS_CLEANUP,
     RIVER,
+    STREAM,
     WALL,
     WASTE,
     GridWorldConfig,
@@ -41,10 +38,11 @@ from hughes2018.envs.grid_engine import (
 THRESHOLD_DEPLETION = 0.4
 THRESHOLD_RESTORATION = 0.0
 WASTE_SPAWN_PROBABILITY = 0.5
-# The paper's own Sec. A.3 prose reads "apples spawn in the field with
-# probability 0.125x" (x = normalized saturation), which an earlier version
-# of this env took literally. But two independent reference implementations
-# of this exact environment both use 0.05 instead: DeepMind's own dmlab2d
+# The paper's Sec. A.3 reads "apples spawn in the field with probability
+# 0.125x". That agrees with 0.05 if x is how far the waste is below the 0.4
+# threshold: 0.125 * (0.4 - waste) = 0.05 * (1 - waste / 0.4), the formula in
+# _compute_spawn_probabilities(). An earlier version of this env used 0.125
+# as the maximum. Two reference implementations use 0.05: DeepMind's dmlab2d
 # (github.com/google-deepmind/lab2d/tree/main/dmlab2d/lib/game_scripts/levels/clean_up,
 # simulation.lua's `appleRespawnProbability`) and Eugene Vinitsky et al.'s
 # independent, paper-contemporaneous port
@@ -52,9 +50,7 @@ WASTE_SPAWN_PROBABILITY = 0.5
 # social_dilemmas/envs/cleanup.py's `appleRespawnProbability`) -- both agree
 # with the paper's text on every *other* checkable constant here
 # (thresholdDepletion=0.4, thresholdRestoration=0.0, mudSpawnProbability=0.5)
-# too. Two independent sources agreeing with each other over a hand-written
-# sentence is strong enough to treat the paper's own prose as the error
-# here. (Not to be confused with Melting Pot's own `clean_up` substrate, a
+# too. (Not to be confused with Melting Pot's own `clean_up` substrate, a
 # *different*, later, 7-player, timeout-beam variant that only shares the
 # name/citation with this paper -- not used as evidence anywhere in this repo.)
 APPLE_RESPAWN_PROBABILITY = 0.05
@@ -78,18 +74,57 @@ RESET_WASTE_DENSITY = 0.42
 # APPLE_RESPAWN_PROBABILITY above, there was no second source to corroborate
 # dmlab2d here).
 
+# The paper's map (Fig. 1A): river on top, a stream down the middle, orchard
+# at the bottom. The screenshot does not show every orchard and spawn cell;
+# those follow CLEANUP_MAP in Vinitsky et al.'s port (MIT licence), which is
+# this map turned by 90 degrees. R = river, S = stream, B = orchard, P = spawn.
+PAPER_MAP = (
+    "@@@@@@@@@@@@@@@@@@@@@@@@@",
+    "@RRRRRRRRRRRRRRRRRRRRRRR@",
+    "@RRRRRRRRRRRRRRRRRRRRRRR@",
+    "@RRRRRRRRRRRRRRRRRRRRRRR@",
+    "@RRRRRRRRRRRRRRRRRRRRRRR@",
+    "@ RRR RRR RRRRRRRRRRRRRR@",
+    "@          RR  RR    RRR@",
+    "@              SS       @",
+    "@      P   P   SS   P   @",
+    "@        P   PPSS       @",
+    "@      P       SS  P    @",
+    "@           P PSS       @",
+    "@B B B B B B B SSB B B B@",
+    "@BBBBBBBBBBBBBBBBBBBBBBB@",
+    "@BBBBBBBBBBBBBBBBBBBBBBB@",
+    "@BBBBBBBBBBBBBBBBBBBBBBB@",
+    "@BBBBBBBBBBBBBBBBBBBBBBB@",
+    "@@@@@@@@@@@@@@@@@@@@@@@@@",
+)
+
 
 class CleanupEnv(GridWorldEnv):
+    """The default size (18x25) gives the paper's map. Any other size gives a
+    generated map: river left, orchard right, spawn strip between them. Until
+    2026-12-17 that generated map, at 18x26, was the default."""
+
     num_actions = NUM_ACTIONS_CLEANUP
 
     def __init__(self, num_agents: int = 5, config: GridWorldConfig | None = None, rng=None):
         self.river_cells: list[tuple[int, int]] = []
         self.apple_cells: list[tuple[int, int]] = []
         self.spawn_cells: list[tuple[int, int]] = []
-        super().__init__(num_agents, config or GridWorldConfig(height=18, width=26), rng)
+        super().__init__(num_agents, config or GridWorldConfig(), rng)
 
     def _static_grid(self) -> np.ndarray:
         cfg = self.cfg
+        if (cfg.height, cfg.width) == (len(PAPER_MAP), len(PAPER_MAP[0])):
+            cells = np.array([list(row) for row in PAPER_MAP])
+            self.river_cells, self.apple_cells, self.spawn_cells = (
+                [(int(r), int(c)) for r, c in np.argwhere(cells == symbol)] for symbol in "RBP"
+            )
+            grid = np.full(cells.shape, EMPTY, dtype=np.int8)
+            grid[cells == "@"] = WALL
+            grid[cells == "S"] = STREAM
+            return grid
+
         grid = np.full((cfg.height, cfg.width), EMPTY, dtype=np.int8)
         grid[0, :] = WALL
         grid[-1, :] = WALL
@@ -136,6 +171,9 @@ class CleanupEnv(GridWorldEnv):
         self.rng.shuffle(cells)
         for (r, c) in cells[:num_waste_cells]:
             grid[r, c] = WASTE
+        for (r, c) in cells[num_waste_cells:]:
+            grid[r, c] = RIVER
+        self.waste_cleared = 0  # this episode; the paper's contribution to the public good (Sec. A.4)
         self.potential_waste_area = len(self.river_cells)
         self.current_apple_spawn_prob = 0.0
         self.current_waste_spawn_prob = WASTE_SPAWN_PROBABILITY
@@ -150,6 +188,7 @@ class CleanupEnv(GridWorldEnv):
                     break
                 if self.grid[r, c] == WASTE:
                     self.grid[r, c] = RIVER
+                    self.waste_cleared += 1
                     break  # the cleaning beam stops at the first waste cell it clears
         return 0.0  # cleaning itself has no direct extrinsic reward
 
@@ -175,14 +214,15 @@ class CleanupEnv(GridWorldEnv):
                 ) * APPLE_RESPAWN_PROBABILITY
 
     def _spawn_waste(self, grid: np.ndarray) -> None:
-        if np.isclose(self.current_waste_spawn_prob, 0.0):
+        # One draw per step, then a random clean cell: "waste is produced
+        # uniformly in the river with probability 0.5 on each timestep" (Sec.
+        # A.3; same in dmlab2d). Until 2026-12-17 the draw was repeated for
+        # each clean cell until one succeeded (as in Vinitsky et al.'s port),
+        # which gave a new waste cell on almost every step.
+        if self.rng.random() >= self.current_waste_spawn_prob:
             return
         candidates = [(r, c) for (r, c) in self.river_cells if grid[r, c] != WASTE]
-        self.rng.shuffle(candidates)
-        for (r, c) in candidates:
-            if self.rng.random() < self.current_waste_spawn_prob:
-                grid[r, c] = WASTE
-                break  # only one new waste cell can spawn per step
+        grid[candidates[self.rng.integers(len(candidates))]] = WASTE
 
     def _spawn_apples(self, grid: np.ndarray) -> None:
         if np.isclose(self.current_apple_spawn_prob, 0.0):

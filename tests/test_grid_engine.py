@@ -183,6 +183,11 @@ def test_fire_beam_costs_shooter_and_fines_target():
     assert rewards["agent-0"] == -1.0
     assert rewards["agent-1"] == -50.0
 
+    # A miss is free: "There is no penalty to the user for unsuccessful fining" (Sec. A.3).
+    target.row, target.col = 7, 3
+    _obs, rewards, _dones, _infos = env.step({"agent-0": FIRE, "agent-1": STAY})
+    assert rewards == {"agent-0": 0.0, "agent-1": 0.0}
+
     # Fined agent can still move on the very next step -- no removal/timeout.
     pos_before = (target.row, target.col)
     env.step({"agent-0": STAY, "agent-1": STEP_FORWARD})
